@@ -76,7 +76,7 @@ This generates a synthetic two-speaker episode with background music, so you
 can see the visualizers and the editor without downloading any models.
 
 ```bash
-git clone <this repo> podcast-visualizer && cd podcast-visualizer
+git clone https://github.com/jasonsperske/podcast-visualizer.git && cd podcast-visualizer
 python3 -m venv .venv && .venv/bin/pip install -e 'analyzer[dev]'
 .venv/bin/python scripts/make_demo.py web/public/demo
 cd web && npm install && npm run dev
