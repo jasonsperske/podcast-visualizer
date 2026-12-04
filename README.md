@@ -1,8 +1,40 @@
 # Podcast Visualizer
 
-Shows who is talking in an audio stream. Each speaker (and the background
-music) gets its own independently styleable visualizer, so a viewer who is
-deaf or hard of hearing can follow the conversation.
+Shows who is talking in a podcast, live, as it plays. Each speaker (and the
+background music) gets their own animated visualizer, so a viewer who is deaf
+or hard of hearing can follow the conversation: who has the floor, when
+someone jumps in, when two people talk over each other, and when the music
+comes up.
+
+![The editor playing an episode: Hank is speaking, so Hank's card is lit and its bars move while the other speakers' stay flat. Below, the per-speaker activity lanes and the editable timeline; on the right, the speaker list and suggested corrections.](docs/editor.png)
+
+## Why
+
+Captions tell you *what* was said, but in a conversation with three or four
+voices they rarely make it obvious *who* is saying it. Speaker labels in
+transcripts lag, get dropped, or need someone to type them by hand. Plain
+loudness meters show that *someone* is talking, but not who.
+
+This project separates a recording into one track per speaker plus the
+background, so every person gets their own visual that moves only when they
+speak. A few choices follow from that goal:
+
+- **The heavy lifting happens once, offline.** Separating voices well needs
+  large ML models (Demucs, pyannote). Running them ahead of time means the
+  player only reads a small precomputed file (about 100 KB per speaker per
+  hour) and syncs it to the audio. It runs on any phone, with no audio
+  processing in the browser.
+- **The original audio is untouched.** The browser plays your normal MP3; the
+  visuals are a separate layer you can drop onto an existing player.
+- **Machines get it mostly right; people fix the rest.** Diarization
+  confuses similar voices and splits one person into two. The editor makes
+  corrections quick, and `podviz tune` learns each person's voice from them,
+  so recurring hosts are recognised and named automatically in later episodes.
+- **Every speaker is styleable on its own.** The React components expose
+  plain CSS hooks (colors, `data-active`, a `--pv-level` variable), so a site
+  can give each host their own color, avatar, or animation.
+
+## How it works
 
 ```
  episode.mp3 ──► analyzer (offline, Python)  ──► episode.viz.json ──┐
@@ -15,16 +47,88 @@ deaf or hard of hearing can follow the conversation.
                                                         <TrackVisualizer track="background"/>
 ```
 
-The browser plays the original mix. Visualizers are driven by precomputed,
-timecoded level data, not by live audio analysis, so the client does almost
-no work and the separation can use heavy models.
+1. **Analyze** an episode with `podviz analyze`. It splits voices from music,
+   works out who speaks when, and writes per-speaker loudness and frequency
+   levels to a `.viz.json` file in the library.
+2. **Review** it in the editor: name speakers, merge duplicates, move
+   mislabeled stretches, and mark what you've checked.
+3. **Tune** with `podviz tune`. It learns voice profiles from your corrections
+   and flags stretches that still look wrong.
+4. **Publish** the `.viz.json` next to the audio and render it with the React
+   components (`<TrackVisualizer>` cards, or `<RingVisualizer>` with everyone
+   on one disc).
 
-## 1. Analyzer (`analyzer/`)
+## Getting started
+
+### Prerequisites
+
+| Need | For | Notes |
+|---|---|---|
+| Node.js 22 and npm | editor, React components | Vite 8 needs a current Node LTS |
+| Python 3.10+ | analyzer | developed on 3.14 |
+| `ffmpeg` on `PATH` | analyzer (decoding any audio format) | `apt install ffmpeg`, `brew install ffmpeg` |
+| Hugging Face account and token | speaker diarization | free; see below |
+| A GPU (CUDA or Apple `mps`) | optional | CPU works; it's just several times slower. Pick one with `--device`. |
+
+### 1. Try the demo (no ML needed, about 2 minutes)
+
+This generates a synthetic two-speaker episode with background music, so you
+can see the visualizers and the editor without downloading any models.
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -e 'analyzer[dev]'        # core: numpy + ffmpeg
-.venv/bin/pip install -e 'analyzer[ml]'                                   # demucs + pyannote + torch
+git clone <this repo> podcast-visualizer && cd podcast-visualizer
+python3 -m venv .venv && .venv/bin/pip install -e 'analyzer[dev]'
+.venv/bin/python scripts/make_demo.py web/public/demo
+cd web && npm install && npm run dev
 ```
+
+Open <http://localhost:5173> and pick **Synthetic demo**. Use the **Cards / Ring**
+toggle to switch visualizers; in Ring view, drag left and right to turn it.
+
+### 2. Install the ML models
+
+```bash
+.venv/bin/pip install -e 'analyzer[ml]'     # demucs + pyannote + torch (a few GB)
+```
+
+The pyannote models are gated. Once, while logged in to huggingface.co:
+
+1. accept the terms on the model pages for
+   [`pyannote/speaker-diarization-community-1`](https://huggingface.co/pyannote/speaker-diarization-community-1)
+   (and [`pyannote/speech-separation-ami-1.0`](https://huggingface.co/pyannote/speech-separation-ami-1.0)
+   if you'll use `--speakers separate`);
+2. create a read token under *Settings → Access Tokens*, and
+   `export HF_TOKEN=hf_...` (or pass `--hf-token`).
+
+Models download on first use and are cached by Hugging Face and torch.
+
+### 3. Analyze your first episode
+
+```bash
+.venv/bin/podviz analyze ~/Downloads/episode.mp3 -o library/episodes/ep1 --title "Episode 1"
+```
+
+Separation and diarization are the slow parts, and much faster on a GPU than
+on CPU. The Demucs result is cached in the episode folder, so re-running is
+quicker. The editor lists everything under `library/episodes/`
+(set `PODVIZ_LIBRARY` to keep the library elsewhere), so refresh it and pick
+the new episode.
+
+### 4. Correct, then tune
+
+In the editor, rename `SPEAKER_00`… to real names, merge any speaker that got
+split in two, and fix stretches on the timeline. Edits save automatically.
+Then:
+
+```bash
+.venv/bin/podviz tune
+```
+
+From now on, new episodes with the same people come out named, and the
+**Check these** panel lists stretches worth a second listen. The sections
+below are the detailed reference for each piece.
+
+## Analyzer (`analyzer/`)
 
 Full pipeline:
 
@@ -66,7 +170,7 @@ Sizes: about 108 KB per track per hour at 30 fps with loudness only, and it
 compresses well with gzip or brotli. Lower `--fps` to make it smaller; the
 client interpolates between frames.
 
-## 2. React component (`web/src/lib/`)
+## React components (`web/src/lib/`)
 
 ```tsx
 import { SpeakerVisualizer, TrackVisualizer, useActiveTracks } from 'podcast-visualizer';
@@ -145,12 +249,11 @@ current edits. Embeddings are cached per episode, so re-runs are quick.
 Without the library server (a static build), the editor falls back to the
 synthetic example, with edits kept in the browser.
 
-## Demo
+## Development
 
 ```bash
-.venv/bin/python scripts/make_demo.py web/public/demo   # synthetic 2-speaker episode + music
-cd web && npm install && npm run dev
+.venv/bin/python scripts/make_demo.py web/public/demo   # regenerate the synthetic demo
+cd web && npm test && npm run typecheck
+npm run build:lib                                       # ESM + .d.ts in web/dist
+.venv/bin/pytest analyzer
 ```
-
-`npm test`, `npm run typecheck`, `npm run build:lib` (ESM + `.d.ts` in `web/dist`),
-and `.venv/bin/pytest analyzer`.
