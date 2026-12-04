@@ -257,3 +257,9 @@ cd web && npm test && npm run typecheck
 npm run build:lib                                       # ESM + .d.ts in web/dist
 .venv/bin/pytest analyzer
 ```
+
+## License
+
+[MIT](LICENSE). The models the analyzer downloads (Demucs, pyannote) have
+their own licenses and terms; check them before redistributing their output
+or weights.
