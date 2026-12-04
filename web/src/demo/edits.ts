@@ -1,9 +1,11 @@
-import { mergeTracks, reassignSections, type SectionReassignment, type TrackGroup, type VizData } from '../lib';
+import { mergeTracks, reassignSections, type SectionReassignment, type TrackGroup, type TrackKind, type VizData } from '../lib';
 
 export type Span = [number, number];
 
 export interface TrackEdit {
   label?: string;
+  /** What the track is: a speaker (`voice`) or background/music. Overrides the analyzer's guess. */
+  kind?: TrackKind;
   mergeInto?: string;
   /** false = don't use this speaker's audio for their voice profile. */
   enroll?: boolean;
@@ -47,7 +49,8 @@ export function editsToGroups(data: VizData, edits: TrackEdits): TrackGroup[] {
     let g = groups.get(root);
     if (!g) {
       const label = edits[root]?.label?.trim() || data.byId.get(root)!.label;
-      groups.set(root, (g = { id: root, label, sources: [] }));
+      const kind = edits[root]?.kind ?? data.byId.get(root)!.kind;
+      groups.set(root, (g = { id: root, label, kind, sources: [] }));
     }
     g.sources.push(t.id);
   }

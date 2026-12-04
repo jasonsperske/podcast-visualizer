@@ -32,6 +32,12 @@ class LevelOptions:
     # whole mix reaches ceil_db. Shared (not per-track) preserves the relative
     # loudness between speakers and background music.
     normalize: bool = True
+    # Multitrack recordings: each mic also picks up the other speakers, a
+    # little quieter. When set, a voice track's frame is silenced if it is more
+    # than this many dB below the loudest voice track at that moment. Real
+    # crosstalk (two people talking at once) is usually within a few dB, so it
+    # survives. None = off (separated stems don't need it).
+    bleed_db: float | None = None
 
 
 @dataclass
@@ -158,6 +164,16 @@ def activity_segments(
 Stem = Union[np.ndarray, Callable[[], np.ndarray]]
 
 
+def suppress_bleed(dbs: dict[str, np.ndarray], voice_ids: list[str], bleed_db: float) -> None:
+    """Silence frames of each voice track that sit far below the loudest voice (in place)."""
+    if len(voice_ids) < 2:
+        return
+    loudest = np.max(np.stack([dbs[t][:, 0] for t in voice_ids]), axis=0)
+    for t in voice_ids:
+        d = dbs[t]
+        d[d[:, 0] < loudest - bleed_db] = -200.0
+
+
 def compute_tracks(
     stems: Mapping[str, Stem],
     sample_rate: int,
@@ -187,6 +203,9 @@ def compute_tracks(
         if d.shape[0] < n:
             pad = np.full((n - d.shape[0], d.shape[1]), -200.0)
             dbs[tid] = np.vstack([d, pad])
+
+    if opts.bleed_db is not None:
+        suppress_bleed(dbs, [t for t in dbs if kinds.get(t, "voice") == "voice"], opts.bleed_db)
 
     gain = 0.0
     if opts.normalize:

@@ -134,7 +134,7 @@ def apply_edits(tracks: list[Track], edits: dict) -> list[Track]:
         out[t.id] = Track(
             id=t.id,
             label=label or by_id[t.id].label,
-            kind=t.kind,
+            kind=e.get("kind") or t.kind,
             segments=union([m.segments for m in members]),
             sources=[m.id for m in members],
             named_by_user=bool(label),

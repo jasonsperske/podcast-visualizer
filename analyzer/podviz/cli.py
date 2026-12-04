@@ -1,14 +1,16 @@
 """podviz command line.
 
   podviz analyze episode.mp3 -o library/episodes/ep1   # separate + diarize + levels
-  podviz tune                                         # learn from the editor's corrections
+  podviz tune                                         # learn from the studio's corrections
   podviz voices                                       # list voice profiles
+  podviz multitrack alice.wav bob.wav --mix ep1.mp3 -o library/episodes/ep1   # one file per mic, no ML
   podviz levels -t alice=a.wav -t bob=b.wav -t music=bg.wav -o ep.viz.json
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -21,10 +23,11 @@ from .levels import LevelOptions, compute_tracks
 DEFAULT_SR = 16000
 
 
-def _level_args(p: argparse.ArgumentParser) -> None:
+def _level_args(p: argparse.ArgumentParser, bands: int = 0) -> None:
     g = p.add_argument_group("level data")
     g.add_argument("--fps", type=float, default=30.0, help="frames per second of level data (default 30)")
-    g.add_argument("--bands", type=int, default=0, help="frequency bands per frame, 0 = loudness only (default 0)")
+    g.add_argument("--bands", type=int, default=bands,
+                   help=f"frequency bands per frame, 0 = loudness only (default {bands})")
     g.add_argument("--floor-db", type=float, default=-60.0)
     g.add_argument("--gate-db", type=float, default=-45.0, help="zero frames quieter than this (hides bleed)")
     g.add_argument("--no-normalize", action="store_true", help="don't boost the mix so its peak hits 0 dB")
@@ -34,9 +37,10 @@ def _level_args(p: argparse.ArgumentParser) -> None:
 
 
 def _opts(a: argparse.Namespace) -> LevelOptions:
+    bleed = getattr(a, "bleed_db", None)
     return LevelOptions(
         fps=a.fps, bands=a.bands, floor_db=a.floor_db, gate_db=a.gate_db,
-        normalize=not a.no_normalize,
+        normalize=not a.no_normalize, bleed_db=bleed if bleed else None,
     )
 
 
@@ -73,6 +77,58 @@ def cmd_levels(a: argparse.Namespace) -> None:
     from .audio import duration_seconds
     duration = max(duration_seconds(p) for p in tracks.values())
     _emit(stems, kinds, a, Path(a.output), duration)
+
+
+def cmd_multitrack(a: argparse.Namespace) -> None:
+    from .audio import duration_seconds
+    from .library import new_manifest, write_json
+    from .multitrack import guess_kind, mixdown, track_ids
+
+    files = [Path(f) for f in a.tracks]
+    for f in files:
+        if not f.is_file():
+            sys.exit(f"no such file: {f}")
+    ids = track_ids(files)
+    kinds = {tid: guess_kind(p.stem) for tid, p in ids.items()}
+    kinds.update(_pairs(a.kind, "--kind"))
+    labels = {tid: p.stem for tid, p in ids.items()}
+
+    durations = {tid: duration_seconds(p) for tid, p in ids.items()}
+    duration = max(durations.values())
+    if max(durations.values()) - min(durations.values()) > 1.0:
+        print("warning: tracks differ in length by more than 1 s; they should all start at the same moment")
+        for tid, d in durations.items():
+            print(f"  {tid:<20} {d:8.1f}s")
+
+    out_dir = Path(a.output)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if a.mix:
+        mix = Path(a.mix)
+        if not mix.is_file():
+            sys.exit(f"no such file: {mix}")
+        if abs(duration_seconds(mix) - duration) > 1.0:
+            print(f"warning: the mix is {duration_seconds(mix):.1f}s but the tracks are {duration:.1f}s; "
+                  "if the published episode was edited, the visuals won't line up")
+    else:
+        print("no --mix given: mixing the tracks down so the studio has something to play...")
+        mix = mixdown(files, out_dir / "mix.mp3")
+
+    voices = sum(k == "voice" for k in kinds.values())
+    print(f"{len(ids)} tracks: {voices} speaker(s), {len(ids) - voices} other")
+    stems = {tid: (lambda p=p: load_mono(p, a.sample_rate)) for tid, p in ids.items()}
+    viz = out_dir / f"{(a.mix and Path(a.mix).stem) or out_dir.name}.viz.json"
+    _emit(stems, kinds, a, viz, duration, labels=labels)
+
+    manifest = new_manifest(
+        out_dir, title=a.title or (Path(a.mix).stem if a.mix else out_dir.name), source=mix, audio=mix,
+        viz=viz, rttm=None,
+        settings={"speakers": "multitrack", "sample_rate": a.sample_rate, "fps": a.fps, "bands": a.bands,
+                  "bleed_db": a.bleed_db or None},
+        models={"separation": None, "diarization": None},
+    )
+    manifest["tracks"] = {tid: os.path.relpath(p.resolve(), out_dir.resolve()) for tid, p in ids.items()}
+    write_json(out_dir / "analysis.json", manifest)
+    print(f"wrote {out_dir / 'analysis.json'}")
 
 
 def cmd_analyze(a: argparse.Namespace) -> None:
@@ -240,6 +296,22 @@ def main(argv: list[str] | None = None) -> None:
     lv.add_argument("-o", "--output", required=True)
     _level_args(lv)
     lv.set_defaults(func=cmd_levels)
+
+    mt = sub.add_parser("multitrack", help="write visualizer data from a multitrack recording (one file per mic, no ML)",
+                        description="One audio file per mic, all starting at the same moment. Tracks are named after "
+                                    "their files; set speakers, background and names in the studio.")
+    mt.add_argument("tracks", nargs="+", metavar="FILE", help="one audio file per mic or source")
+    mt.add_argument("-o", "--output", required=True, help="episode directory, e.g. library/episodes/ep1")
+    mt.add_argument("--mix", help="the published episode audio (default: mix the tracks down to mix.mp3)")
+    mt.add_argument("--title", help="episode title shown in the studio (default: the mix's file name)")
+    mt.add_argument("-k", "--kind", action="append", default=[], metavar="ID=KIND",
+                    help="override a guessed kind: voice|music|background|other (ids are the file names, "
+                         "lower-cased with dashes)")
+    mt.add_argument("--bleed-db", type=float, default=20.0,
+                    help="hide a speaker when they're this many dB below the loudest speaker, i.e. it's "
+                         "only bleed from another mic (default 20; 0 = off)")
+    _level_args(mt, bands=8)
+    mt.set_defaults(func=cmd_multitrack)
 
     tu = sub.add_parser("tune", help="process the editor's corrections: voice profiles, suggestions, reference data")
     tu.add_argument("--library", default=None, help="library directory (default ./library or $PODVIZ_LIBRARY)")

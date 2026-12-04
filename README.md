@@ -1,24 +1,35 @@
 # Podcast Visualizer
 
-Shows who is talking in a podcast, live, as it plays. Each speaker (and the
-background music) gets their own animated visualizer, so a viewer who is deaf
-or hard of hearing can follow the conversation: who has the floor, when
-someone jumps in, when two people talk over each other, and when the music
-comes up.
+Make a hosted podcast page more than an `<audio>` tag with a playhead over a
+waveform. Podcast Visualizer turns an existing MP3 into a **speaker track
+file**: a small, timecoded record of who is speaking, how loudly, and when the
+music comes up. Its React components then use that file to animate each host
+in sync with playback, so listeners can *see* the conversation.
 
-![The editor playing an episode: Hank is speaking, so Hank's card is lit and its bars move while the other speakers' stay flat. Below, the per-speaker activity lanes and the editable timeline; on the right, the speaker list and suggested corrections.](docs/editor.png)
+![The studio playing an episode: Hank is speaking, so Hank's card is lit and its bars move while the other speakers' stay flat. Below, the per-speaker activity lanes and the editable timeline; on the right, the speaker list and suggested corrections.](docs/editor.png)
+
+## What's in this repo
+
+| Part | Where | What it does |
+|---|---|---|
+| **Track generator** | `analyzer/` (Python, `podviz`) | Builds a speaker track file (`.viz.json`) from prerecorded audio. With a multitrack recording (one file per mic) it just measures each track's levels, no ML. From a finished MP3 it separates voices from music and works out who speaks when. |
+| **Studio** | `web/src/demo/`, `web/server/` | A local web app for cleaning up and refining track files: name speakers, mark tracks as speaker or background, merge, fix mislabeled stretches, and train voice profiles so later episodes come out right. |
+| **Components** | `web/src/lib/` (React) | Drop-in visualizers for your podcast's site, driven by a track file and synced to your existing `<audio>` element. |
 
 ## Why
 
-Captions tell you *what* was said, but in a conversation with three or four
-voices they rarely make it obvious *who* is saying it. Speaker labels in
-transcripts lag, get dropped, or need someone to type them by hand. Plain
-loudness meters show that *someone* is talking, but not who.
+Most hosted podcast pages offer a play button and a scrubbable waveform. That
+shows *that* sound is playing, but nothing about the people making it. A
+track file per episode lets the page show who has the floor, when someone
+jumps in, when two hosts talk over each other, and when the music swells.
+That makes the page livelier for everyone, and much easier to follow for
+listeners who are deaf or hard of hearing.
 
-This project separates a recording into one track per speaker plus the
-background, so every person gets their own visual that moves only when they
-speak. A few choices follow from that goal:
+A few choices follow from that goal:
 
+- **Works with the MP3s you already have.** No re-recording or separate
+  microphone tracks: the generator separates speakers from the finished mix.
+  If you do have per-speaker stems, it can use those instead.
 - **The heavy lifting happens once, offline.** Separating voices well needs
   large ML models (Demucs, pyannote). Running them ahead of time means the
   player only reads a small precomputed file (about 100 KB per speaker per
@@ -27,12 +38,12 @@ speak. A few choices follow from that goal:
 - **The original audio is untouched.** The browser plays your normal MP3; the
   visuals are a separate layer you can drop onto an existing player.
 - **Machines get it mostly right; people fix the rest.** Diarization
-  confuses similar voices and splits one person into two. The editor makes
+  confuses similar voices and splits one person into two. The studio makes
   corrections quick, and `podviz tune` learns each person's voice from them,
   so recurring hosts are recognised and named automatically in later episodes.
-- **Every speaker is styleable on its own.** The React components expose
-  plain CSS hooks (colors, `data-active`, a `--pv-level` variable), so a site
-  can give each host their own color, avatar, or animation.
+- **Every speaker is styleable on its own.** The components expose plain CSS
+  hooks (colors, `data-active`, a `--pv-level` variable), so a site can give
+  each host their own color, avatar, or animation.
 
 ## How it works
 
@@ -47,10 +58,13 @@ speak. A few choices follow from that goal:
                                                         <TrackVisualizer track="background"/>
 ```
 
-1. **Analyze** an episode with `podviz analyze`. It splits voices from music,
-   works out who speaks when, and writes per-speaker loudness and frequency
-   levels to a `.viz.json` file in the library.
-2. **Review** it in the editor: name speakers, merge duplicates, move
+1. **Generate** a track file. If you have the multitrack session, run
+   `podviz multitrack` on the per-mic files: each file is already one
+   speaker, so it only measures levels. Otherwise run `podviz analyze` on the
+   finished MP3: it splits voices from music and works out who speaks when.
+   Either way it writes per-speaker loudness and frequency levels to a
+   `.viz.json` file in the library.
+2. **Refine** it in the studio: name speakers, merge duplicates, move
    mislabeled stretches, and mark what you've checked.
 3. **Tune** with `podviz tune`. It learns voice profiles from your corrections
    and flags stretches that still look wrong.
@@ -64,16 +78,16 @@ speak. A few choices follow from that goal:
 
 | Need | For | Notes |
 |---|---|---|
-| Node.js 22 and npm | editor, React components | Vite 8 needs a current Node LTS |
+| Node.js 22 and npm | studio, React components | Vite 8 needs a current Node LTS |
 | Python 3.10+ | analyzer | developed on 3.14 |
 | `ffmpeg` on `PATH` | analyzer (decoding any audio format) | `apt install ffmpeg`, `brew install ffmpeg` |
-| Hugging Face account and token | speaker diarization | free; see below |
-| A GPU (CUDA or Apple `mps`) | optional | CPU works; it's just several times slower. Pick one with `--device`. |
+| Hugging Face account and token | `podviz analyze` only (not multitrack) | free; see below |
+| A GPU (CUDA or Apple `mps`) | optional, `podviz analyze` only | CPU works; it's just several times slower. Pick one with `--device`. |
 
 ### 1. Try the demo (no ML needed, about 2 minutes)
 
 This generates a synthetic two-speaker episode with background music, so you
-can see the visualizers and the editor without downloading any models.
+can see the visualizers and the studio without downloading any models.
 
 ```bash
 git clone https://github.com/jasonsperske/podcast-visualizer.git && cd podcast-visualizer
@@ -85,7 +99,33 @@ cd web && npm install && npm run dev
 Open <http://localhost:5173> and pick **Synthetic demo**. Use the **Cards / Ring**
 toggle to switch visualizers; in Ring view, drag left and right to turn it.
 
-### 2. Install the ML models
+### 2a. Have the multitrack recording? (no ML)
+
+If you recorded each person on their own track (separate mics, a Zoom or
+Riverside/SquadCast session, a multitrack export from your DAW), you don't
+need the ML models at all. Export one file per track, all starting at the same
+moment, and run:
+
+```bash
+.venv/bin/podviz multitrack alice.wav bob.wav music.wav \
+  --mix episode-12.mp3 -o library/episodes/ep12 --title "Episode 12"
+```
+
+- Each file becomes a track named after the file. Files whose names mention
+  music, a bed, a theme, room tone and so on are guessed as background; the
+  rest are speakers.
+- `--mix` is the published episode, which the studio plays. Leave it out and
+  the tracks are mixed down to `mix.mp3` instead. Use the published file if
+  you can, and make sure it wasn't edited after the multitrack export, or the
+  visuals won't line up.
+- Each mic also hears the other people a little. A speaker is hidden whenever
+  they're more than 20 dB below the loudest speaker (`--bleed-db` to change,
+  `0` to turn off), so only real crosstalk lights two people at once.
+
+Then open the episode in the studio, set each track's **Type** (speaker,
+background or music) and name the speakers. That's it: skip to step 4.
+
+### 2b. Install the ML models (for finished MP3s)
 
 ```bash
 .venv/bin/pip install -e 'analyzer[ml]'     # demucs + pyannote + torch (a few GB)
@@ -102,7 +142,7 @@ The pyannote models are gated. Once, while logged in to huggingface.co:
 
 Models download on first use and are cached by Hugging Face and torch.
 
-### 3. Analyze your first episode
+### 3. Analyze your first finished MP3
 
 ```bash
 .venv/bin/podviz analyze ~/Downloads/episode.mp3 -o library/episodes/ep1 --title "Episode 1"
@@ -110,14 +150,15 @@ Models download on first use and are cached by Hugging Face and torch.
 
 Separation and diarization are the slow parts, and much faster on a GPU than
 on CPU. The Demucs result is cached in the episode folder, so re-running is
-quicker. The editor lists everything under `library/episodes/`
+quicker. The studio lists everything under `library/episodes/`
 (set `PODVIZ_LIBRARY` to keep the library elsewhere), so refresh it and pick
 the new episode.
 
 ### 4. Correct, then tune
 
-In the editor, rename `SPEAKER_00`… to real names, merge any speaker that got
-split in two, and fix stretches on the timeline. Edits save automatically.
+In the studio, rename `SPEAKER_00`… (or your track file names) to real names,
+set each track's **Type**, merge any speaker that got split in two, and fix
+stretches on the timeline. Edits save automatically.
 Then:
 
 ```bash
@@ -128,7 +169,7 @@ From now on, new episodes with the same people come out named, and the
 **Check these** panel lists stretches worth a second listen. The sections
 below are the detailed reference for each piece.
 
-## Analyzer (`analyzer/`)
+## Track generator (`analyzer/`)
 
 Full pipeline:
 
@@ -152,7 +193,20 @@ merged (`--no-voices` to skip, `--label ID=NAME` to override).
 | | `--speakers none` | one `voices` track |
 | Levels | numpy | RMS + optional log-spaced bands per frame, dB → uint8, shared normalization, noise gate, activity segments |
 
-If you already have stems from another tool, skip the ML:
+From a multitrack recording (one file per mic; no ML, see
+[Getting started](#2a-have-the-multitrack-recording-no-ml)):
+
+```bash
+podviz multitrack host.wav guest.wav bed.wav --mix episode.mp3 -o library/episodes/ep42
+```
+
+It writes the same episode folder as `analyze` (track file plus
+`analysis.json`, which also lists the source tracks), with 8 bands by default.
+`-k ID=KIND` overrides a guessed kind; `--bleed-db` (default 20) sets how far
+below the loudest speaker a mic counts as bleed.
+
+If you already have stems from another tool and just want a track file,
+outside the library:
 
 ```bash
 podviz levels -t alice=alice.wav -t bob=bob.wav -t music=bed.wav -k music=music --bands 8 -o ep.viz.json
@@ -170,7 +224,7 @@ Sizes: about 108 KB per track per hour at 30 fps with loudness only, and it
 compresses well with gzip or brotli. Lower `--fps` to make it smaller; the
 client interpolates between frames.
 
-## React components (`web/src/lib/`)
+## Components (`web/src/lib/`)
 
 ```tsx
 import { SpeakerVisualizer, TrackVisualizer, useActiveTracks } from 'podcast-visualizer';
@@ -205,14 +259,14 @@ each speaker in plain CSS:
 - `reassignSections(data, [{ from, start, end, to: [...] }])` moves a time range of one track to one or more others (or to nobody, for false positives). Levels and activity segments move with it.
 - Visualizers settle to rest while paused, because nothing is audible then.
 
-## Editor and voice profiles
+## Studio and voice profiles
 
 ```bash
-cd web && npm install && npm run dev      # editor at http://localhost:5173
+cd web && npm install && npm run dev      # studio at http://localhost:5173
 podviz tune                               # whenever you've made corrections
 ```
 
-The editor (`web/src/demo/`) opens every episode in `library/episodes/`, served
+The studio (`web/src/demo/`) opens every episode in `library/episodes/`, served
 by a small API in `web/server/library.ts`. You correct the analysis there:
 
 - **Speakers**: rename (suggests existing voice profiles), merge, play a sample,
@@ -240,13 +294,13 @@ appended to `edits.log.jsonl`.
 4. exports corrected reference RTTM/UEM plus a pyannote `database.yml` to
    `library/corpus/`, for scoring and future fine-tuning.
 5. records which edit revision it processed (`library/tune.json`), so the
-   editor shows which episodes have unprocessed edits.
+   studio shows which episodes have unprocessed edits.
 
 Profiles are rebuilt from scratch on every run, so they always reflect the
 current edits. Embeddings are cached per episode, so re-runs are quick.
 `podviz voices` lists profiles.
 
-Without the library server (a static build), the editor falls back to the
+Without the library server (a static build), the studio falls back to the
 synthetic example, with edits kept in the browser.
 
 ## Development

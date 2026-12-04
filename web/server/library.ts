@@ -16,6 +16,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { Connect, Plugin } from 'vite';
 
+type TrackKind = 'voice' | 'music' | 'background' | 'other';
+const TRACK_KINDS: TrackKind[] = ['voice', 'music', 'background', 'other'];
+
 interface Manifest {
   title?: string;
   source?: string;
@@ -33,7 +36,7 @@ export interface SavedEdits {
   revision: number;
   basedOn: string;
   updatedAt: string;
-  tracks: Record<string, { label?: string; mergeInto?: string; enroll?: boolean }>;
+  tracks: Record<string, { label?: string; kind?: TrackKind; mergeInto?: string; enroll?: boolean }>;
   sections: { from: string; start: number; end: number; to: string[] }[];
   reviewed: [number, number][];
 }
@@ -89,6 +92,10 @@ export function validateEdits(raw: unknown): Pick<SavedEdits, 'tracks' | 'sectio
       if (e.label != null) {
         if (typeof e.label !== 'string' || e.label.length > 200) return `tracks.${id}.label must be a short string`;
         out.label = e.label;
+      }
+      if (e.kind != null) {
+        if (!TRACK_KINDS.includes(e.kind as TrackKind)) return `tracks.${id}.kind must be one of ${TRACK_KINDS.join(', ')}`;
+        out.kind = e.kind as TrackKind;
       }
       if (e.mergeInto != null) {
         if (typeof e.mergeInto !== 'string') return `tracks.${id}.mergeInto must be a string`;

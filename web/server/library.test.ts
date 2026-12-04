@@ -72,5 +72,7 @@ describe('validateEdits', () => {
   it('keeps known fields only', () => {
     expect(validateEdits({ tracks: { A: { label: 'x', junk: 1 } } })).toEqual({ tracks: { A: { label: 'x' } }, sections: [], reviewed: [] });
     expect(typeof validateEdits({ sections: [{ from: 'A' }] })).toBe('string');
+    expect(validateEdits({ tracks: { M: { kind: 'background' } } })).toEqual({ tracks: { M: { kind: 'background' } }, sections: [], reviewed: [] });
+    expect(typeof validateEdits({ tracks: { M: { kind: 'robot' } } })).toBe('string');
   });
 });

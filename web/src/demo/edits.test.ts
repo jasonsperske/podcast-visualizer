@@ -21,6 +21,14 @@ const data = decodeViz({
 const segs = (id: string, d = data) => Array.from(d.byId.get(id)!.segments);
 
 describe('applyEdits', () => {
+  it('changes what a track is (speaker vs background), also through merges', () => {
+    const out = applyEdits(data, { tracks: { C: { kind: 'music' }, B: { mergeInto: 'A' } }, sections: [], reviewed: [] });
+    expect(out.byId.get('C')!.kind).toBe('music');
+    expect(out.byId.get('A')!.kind).toBe('voice');
+    const bg = applyEdits(data, { tracks: { A: { kind: 'background' }, B: { mergeInto: 'A' } }, sections: [], reviewed: [] });
+    expect(bg.byId.get('A')!.kind).toBe('background');
+  });
+
   // Same case as analyzer/tests/test_library.py::test_apply_edits_merge_rename_and_sections,
   // so the editor and `podviz tune` agree on what edits mean.
   it('matches the analyzer', () => {

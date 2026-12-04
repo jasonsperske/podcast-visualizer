@@ -1,4 +1,4 @@
-import { encodeViz, type VizData, type VizTrack } from '../lib';
+import { encodeViz, type TrackKind, type VizData, type VizTrack } from '../lib';
 import type { EpisodeDetail, VoiceMatch, VoiceSummary } from './api';
 import { colorClass } from './colors';
 import { NO_EDITS, rootOf, type Edits, type TrackEdit } from './edits';
@@ -56,9 +56,16 @@ interface Props {
   enrolled?: NonNullable<NonNullable<EpisodeDetail['voices']>['enrolled']>;
 }
 
+const KINDS: { value: TrackKind; label: string }[] = [
+  { value: 'voice', label: 'Speaker' },
+  { value: 'background', label: 'Background' },
+  { value: 'music', label: 'Music' },
+  { value: 'other', label: 'Other' },
+];
+
 /** What `podviz tune` will do with this track (mirrors voices.profile_id_for). */
 function training(t: VizTrack, e: TrackEdit | undefined, applied: VoiceMatch | undefined, reviewed: boolean, voices: VoiceSummary[]) {
-  if (t.kind !== 'voice') return null;
+  if ((e?.kind ?? t.kind) !== 'voice') return null;
   if (e?.enroll === false) return { trains: null, text: 'Not used for voice profiles' };
   const typed = e?.label?.trim();
   let id: string | null = null;
@@ -84,6 +91,7 @@ export function SpeakerEditor({ data, edited, edits, onChange, onPreview, fileNa
     const next = { ...te, [id]: { ...te[id], ...patch } };
     const e = next[id];
     if (!e.label) delete e.label;
+    if (!e.kind || e.kind === data.byId.get(id)?.kind) delete e.kind;
     if (!e.mergeInto) delete e.mergeInto;
     if (e.enroll !== false) delete e.enroll;
     if (!Object.keys(e).length) delete next[id];
@@ -136,7 +144,7 @@ export function SpeakerEditor({ data, edited, edits, onChange, onPreview, fileNa
                 </button>
               </div>
               <div className="row-meta">
-                <span className="id">{t.id}</span> · {t.kind} · {fmtDuration(activeSeconds(t))} active
+                <span className="id">{t.id}</span> · {fmtDuration(activeSeconds(t))} active
                 {applied[t.id]?.match && (
                   <span className="hint" title={`similarity ${applied[t.id].similarity}`}>
                     {' '}
@@ -144,6 +152,21 @@ export function SpeakerEditor({ data, edited, edits, onChange, onPreview, fileNa
                   </span>
                 )}
               </div>
+              <label className="row-merge">
+                Type{' '}
+                <select
+                  value={te[t.id]?.kind ?? t.kind}
+                  disabled={merged}
+                  aria-label={`What ${current} is`}
+                  onChange={(e) => update(t.id, { kind: e.target.value as TrackKind })}
+                >
+                  {KINDS.map((k) => (
+                    <option key={k.value} value={k.value}>
+                      {k.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label className="row-merge">
                 Merge into{' '}
                 <select value={te[t.id]?.mergeInto ?? ''} aria-label={`Merge ${t.id} into`} onChange={(e) => update(t.id, { mergeInto: e.target.value })}>
